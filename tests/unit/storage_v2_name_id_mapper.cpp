@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include "storage/v2/inmemory/storage.hpp"
 #include "storage/v2/name_id_mapper.hpp"
 
 // NOLINTNEXTLINE(hicpp-special-member-functions)
@@ -44,4 +45,14 @@ TEST(NameIdMapper, Correctness) {
 
   ASSERT_EQ(mapper.IdToName(1), "n2");
   ASSERT_EQ(mapper.IdToName(0), "n1");
+}
+
+TEST(NameIdMapper, LabelLookupThatMissesInternsNothing) {
+  memgraph::storage::InMemoryStorage storage;
+  EXPECT_FALSE(storage.NameToLabelIfExists("Missing").has_value());
+  const auto seen = storage.NameToLabel("Seen");
+  EXPECT_EQ(storage.NameToLabelIfExists("Seen"), seen);
+  EXPECT_FALSE(storage.NameToLabelIfExists("MissingAfterSeen").has_value());
+  // The miss took no id: the next name gets the one after "Seen".
+  EXPECT_EQ(storage.NameToLabel("Next").AsUint(), seen.AsUint() + 1);
 }
