@@ -154,3 +154,18 @@ Feature: Dynamic labels
         Then the result should be:
             | l     |
             | ['X'] |
+
+    Scenario: ORDER BY a projected dynamic label test after an aggregation
+        Given an empty graph
+        And having executed:
+            """
+            CREATE (:A), (:A), (:B)
+            """
+        When executing query:
+            """
+            MATCH (n) WITH n, 'A' AS k RETURN n:$(k) AS t, count(*) AS c ORDER BY n:$(k)
+            """
+        Then the result should be, in order:
+            | t     | c |
+            | false | 1 |
+            | true  | 2 |
