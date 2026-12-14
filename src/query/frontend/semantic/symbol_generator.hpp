@@ -239,9 +239,9 @@ class SymbolGenerator : public HierarchicalTreeVisitor {
   std::unordered_map<std::string, Identifier *> predefined_identifiers_;
   std::vector<Scope> scopes_;
   Scope global_scope_;
-  // Symbols the CREATE clause being visited declares. A pattern comprehension inside it may not reference one -
-  // see Visit(Identifier &). CREATE pushes no scope of its own, so this cannot be derived from `scopes_`.
-  std::unordered_set<Symbol> create_clause_symbols_;
+  // Symbols the CREATE clause, or the MERGE pattern, being visited declares. A pattern comprehension inside it may
+  // not reference one - see Visit(Identifier &). Neither pushes a scope, so this cannot be derived from `scopes_`.
+  std::unordered_set<Symbol> written_pattern_symbols_;
   // The pattern CREATE or MERGE is writing. Its operator evaluates a node's labels before it writes the node, the
   // edge into the node and the pattern's path, so while the labels are visited no read may resolve to these three.
   const Pattern *written_pattern_{nullptr};

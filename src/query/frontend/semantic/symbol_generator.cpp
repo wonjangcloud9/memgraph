@@ -256,14 +256,14 @@ bool SymbolGenerator::PostVisit(CypherUnion &cypher_union) {
 bool SymbolGenerator::PreVisit(Create &) {
   scopes_.back().in_create = true;
   // Always empty: siblings run in sequence and PostVisit clears, and a CREATE cannot nest.
-  DMG_ASSERT(create_clause_symbols_.empty(), "a CREATE clause left its declared symbols behind");
+  DMG_ASSERT(written_pattern_symbols_.empty(), "a CREATE or MERGE pattern left its declared symbols behind");
   return true;
 }
 
 bool SymbolGenerator::PostVisit(Create &) {
   scopes_.back().in_create = false;
   // A later clause reads these through a frame slot that is written by then, so it must not be rejected.
-  create_clause_symbols_.clear();
+  written_pattern_symbols_.clear();
   return true;
 }
 
@@ -516,6 +516,7 @@ bool SymbolGenerator::PostVisit(Where &) {
 
 bool SymbolGenerator::PreVisit(Merge &) {
   scopes_.back().in_merge = true;
+  DMG_ASSERT(written_pattern_symbols_.empty(), "a CREATE or MERGE pattern left its declared symbols behind");
   return true;
 }
 
@@ -668,6 +669,7 @@ SymbolGenerator::ReturnType SymbolGenerator::Visit(Identifier &ident) {
     // Shadowed: declare here, as for node and edge atoms below.
     symbol = shadows_outer_name ? CreateSymbol(ident.name_, ident.user_declared_, Symbol::Type::PATH)
                                 : GetOrCreateSymbol(ident.name_, ident.user_declared_, Symbol::Type::PATH);
+    if ((scope.in_create || scope.in_merge) && !name_in_scope) written_pattern_symbols_.insert(symbol);
   } else if (scope.in_pattern && scope.in_pattern_atom_identifier) {
     //  Patterns used to create nodes and edges cannot redeclare already
     //  established bindings. Declaration only happens in single node
@@ -693,9 +695,9 @@ SymbolGenerator::ReturnType SymbolGenerator::Visit(Identifier &ident) {
     // Shadowed: must not resolve to the enclosing query's symbol.
     symbol = shadows_outer_name ? CreateSymbol(ident.name_, ident.user_declared_, type)
                                 : GetOrCreateSymbol(ident.name_, ident.user_declared_, type);
-    // Not already in scope, so this CREATE is what binds it.
-    if (scope.in_create && !name_in_scope) {
-      create_clause_symbols_.insert(symbol);
+    // Not already in scope, so this CREATE or MERGE is what binds it.
+    if ((scope.in_create || scope.in_merge) && !name_in_scope) {
+      written_pattern_symbols_.insert(symbol);
     }
   } else if (scope.in_pattern && !scope.in_pattern_atom_identifier && scope.in_match) {
     if (scope.in_edge_range && scope.visiting_edge && scope.visiting_edge->identifier_ &&
@@ -734,7 +736,8 @@ SymbolGenerator::ReturnType SymbolGenerator::Visit(Identifier &ident) {
         ident.name_);
   }
   // The operator that binds the symbol is the one that reads the comprehension's result, so no placement works.
-  if (scope.in_pattern_comprehension && create_clause_symbols_.contains(symbol)) {
+  // Any enclosing one: a subquery inside a comprehension reads the symbol when the comprehension does.
+  if (written_pattern_symbols_.contains(symbol) && std::ranges::any_of(scopes_, &Scope::in_pattern_comprehension)) {
     throw SemanticException(
         "Entity '{}' cannot be created and referenced by a pattern comprehension in the same clause.", ident.name_);
   }
@@ -1010,6 +1013,8 @@ bool SymbolGenerator::PostVisit(Pattern &) {
   auto &scope = scopes_.back();
   scope.in_pattern = false;
   if (scope.in_create || scope.in_merge) written_pattern_ = nullptr;
+  // MERGE binds its pattern before ON MATCH and ON CREATE SET run, so those may read it from a comprehension.
+  if (scope.in_merge) written_pattern_symbols_.clear();
   scope.in_create_node = false;
   return true;
 }

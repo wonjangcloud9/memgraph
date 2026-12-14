@@ -4013,6 +4013,39 @@ TYPED_TEST(InterpreterTest, DynamicLabelReads) {
   EXPECT_EQ(rows("MATCH (m {n: 'a'}) MERGE (x:$(head([(m)-->(o) | o.k])) {n: 'b'}) RETURN x.n"), (Rows{"b"}));
   EXPECT_EQ(rows("MATCH (m {n: 'a'}) MERGE (x:$(head([(m)-->(o) | o.k + 'Q']))) RETURN labels(x)"), (Rows{"[BQ ]"}));
   EXPECT_EQ(rows("MATCH (n {n: 'b'}) RETURN count(n)"), (Rows{"1"}));
+  // A comprehension cannot read what the MERGE pattern binds: the Merge operator binds it and reads the result.
+  auto written_and_read = [](const std::string &name) {
+    return fmt::format("Entity '{}' cannot be created and referenced by a pattern comprehension in the same clause.",
+                       name);
+  };
+  EXPECT_EQ(error_of("MERGE (x:A)-[:R]->(y:$(head([(x)-->(o) | 'B'])))"), written_and_read("x"));
+  EXPECT_EQ(error_of("MERGE (x:A)-[:R]->(y:$(head([(p {n: 'a'})-->(o) | head([(x)-->(q) | labels(q)[0]])])))"),
+            written_and_read("x"));
+  EXPECT_EQ(error_of("MERGE (x:A)-[:R]->(y:$(head([(p)-->(o) WHERE p = x | labels(o)[0]])))"), written_and_read("x"));
+  EXPECT_EQ(error_of("MERGE (x:A)-[:R]->(y:$(head([(p {n: 'a'})-->(o) | CASE x.n WHEN 'a' THEN 'B' END])))"),
+            written_and_read("x"));
+  EXPECT_EQ(error_of("MERGE (x:A)-[:R]->(y:$(head([(p {n: 'a'})-->(o) WHERE COUNT { MATCH (x)-->() } > 0 | 'B'])))"),
+            written_and_read("x"));
+  EXPECT_EQ(error_of("MERGE (x:A {p: [(x)-->() | 1]})"), written_and_read("x"));
+  EXPECT_EQ(error_of("MERGE (x:A)-[r:R]->(y:B)-[:R]->(z:$(head([(p)-[e]->() WHERE e = r | 'C'])))"),
+            written_and_read("r"));
+  EXPECT_EQ(error_of("MERGE w = (x:A)-[:R]->(y {q: [()-->() | length(w)]})"), written_and_read("w"));
+  EXPECT_EQ(error_of("CREATE w = (x:Q), (y:Q {q: [(p {n: 'a'})-->() | length(w)]})"), written_and_read("w"));
+  EXPECT_EQ(error_of("MERGE (x:A)-[r:R]->(y {q: size([()-[e]->() WHERE e = r | 1])})"), written_and_read("r"));
+  EXPECT_EQ(error_of("MERGE (x:A)-[:R]->(y:$(head([(p {n: 'a'})-->(o) WHERE EXISTS { (o)<--(x) } | 'B'])))"),
+            written_and_read("x"));
+  EXPECT_EQ(error_of("FOREACH (i IN [1] | MERGE (x:A)-[:R]->(y:$(head([(x)-->(o) | 'B']))))"), written_and_read("x"));
+  EXPECT_EQ(error_of("CALL { MERGE (x:A)-[:R]->(y:$(head([(x)-->(o) | 'B']))) RETURN x.n AS n } RETURN n"),
+            written_and_read("x"));
+  EXPECT_EQ(error_of("CREATE (x:A)-[:R]->(y {q: size([(p)-->() WHERE COUNT { MATCH (x)-->() } > 0 | 1])})"),
+            written_and_read("x"));
+  EXPECT_EQ(error_of("CREATE (x:Q)-[:R]->(y {q: size([(p)-->() WHERE EXISTS { (p)-->(x) } | 1])})"),
+            written_and_read("x"));
+  // Bound before the MERGE, or read after its pattern, the node is on the frame when the comprehension runs.
+  EXPECT_EQ(rows("MATCH (x {n: 'a'}) MERGE (x)-[:R]->(y:$(head([(x)-->(o) | labels(o)[0]]))) RETURN y.n"), (Rows{"b"}));
+  EXPECT_EQ(rows("MERGE (x {n: 'a'}) MERGE (x)-[:R]->(y:$(head([(x)-->(o) | labels(o)[0]]))) RETURN y.n"), (Rows{"b"}));
+  EXPECT_EQ(rows("MERGE (x:$('A') {n: 'a'}) ON MATCH SET x.d = size([(x)-->(o) | 1]) RETURN x.d"), (Rows{"1"}));
+  EXPECT_EQ(rows("MERGE (x:$('Z')) ON CREATE SET x.d = size([(x)-->(o) | 1]) RETURN x.d"), (Rows{"0"}));
 }
 
 // A static label of the pattern still picks the scan; the dynamic rest is a filter on its rows.
